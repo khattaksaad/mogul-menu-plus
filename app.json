@@ -1,9 +1,9 @@
 {
   "expo": {
-    "name": "golden-eagle",
-    "slug": "golden-eagle",
+    "name": "Mogul Menu+",
+    "slug": "mogul-menu-plus",
     "version": "1.0.0",
-    "orientation": "portrait",
+    "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
