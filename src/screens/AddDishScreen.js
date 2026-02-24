@@ -1,19 +1,65 @@
-import React, { useState } from 'react';
-import { View, Text, TextInput, StyleSheet, ScrollView, TouchableOpacity, Alert, ActivityIndicator } from 'react-native';
+import React, { useState, useEffect, useContext } from 'react';
+import { View, Text, TextInput, StyleSheet, TouchableOpacity, Alert, ActivityIndicator, Platform, ScrollView } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
 import { useSQLiteContext } from 'expo-sqlite';
 import * as ImagePicker from 'expo-image-picker';
-import * as FileSystem from 'expo-file-system';
+import * as FileSystem from 'expo-file-system/legacy';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { LanguageContext } from '../context/LanguageContext';
+import { getLocalizedCategory } from '../utils/localization';
 
-export default function AddDishScreen({ navigation }) {
+export default function AddDishScreen({ navigation, route }) {
     const db = useSQLiteContext();
+    const insets = useSafeAreaInsets();
+    const { language } = useContext(LanguageContext);
 
-    const [name, setName] = useState('');
-    const [ingredients, setIngredients] = useState('');
-    const [description, setDescription] = useState('');
-    const [images, setImages] = useState([]);
+    const dishToEdit = route.params?.dishToEdit;
+
+    let initialCategory = 'Uncategorized';
+    let initialDesc = dishToEdit?.description || '';
+
+    if (initialDesc.startsWith('Category:')) {
+        const lines = initialDesc.split('\n');
+        initialCategory = lines[0].replace('Category:', '').trim();
+        if (lines.length > 1 && lines[1] === '') {
+            initialDesc = lines.slice(2).join('\n');
+        } else {
+            initialDesc = lines.slice(1).join('\n');
+        }
+    }
+
+    const [name, setName] = useState(dishToEdit?.name || '');
+    const [ingredients, setIngredients] = useState(dishToEdit?.ingredients || '');
+    const [description, setDescription] = useState(initialDesc);
+    const [images, setImages] = useState(dishToEdit?.images || []);
     const [saving, setSaving] = useState(false);
+
+    const [categories, setCategories] = useState(['Uncategorized', '+ Add New Category']);
+    const [selectedCategory, setSelectedCategory] = useState(initialCategory);
+    const [newCategoryName, setNewCategoryName] = useState('');
+
+    useEffect(() => {
+        try {
+            const allDishes = db.getAllSync('SELECT description FROM dishes');
+            let uniqueCategories = new Set();
+            allDishes.forEach(d => {
+                if (d.description && d.description.startsWith('Category:')) {
+                    const firstLine = d.description.split('\n')[0];
+                    const cat = firstLine.replace('Category:', '').trim();
+                    if (cat) uniqueCategories.add(cat);
+                }
+            });
+            const sortedCats = Array.from(uniqueCategories).sort();
+
+            if (initialCategory !== 'Uncategorized' && !uniqueCategories.has(initialCategory)) {
+                sortedCats.unshift(initialCategory);
+            }
+
+            setCategories(['Uncategorized', ...sortedCats, '+ Add New Category']);
+        } catch (e) { }
+    }, [initialCategory, db]);
 
     // Request permissions if needed
     const pickImages = async () => {
@@ -25,7 +71,7 @@ export default function AddDishScreen({ navigation }) {
         }
 
         let result = await ImagePicker.launchImageLibraryAsync({
-            mediaTypes: ImagePicker.MediaTypeOptions.Images,
+            mediaTypes: ['images'],
             allowsMultipleSelection: true,
             quality: 1, // High quality 
         });
@@ -48,7 +94,6 @@ export default function AddDishScreen({ navigation }) {
         setSaving(true);
 
         try {
-            // Copy images to local filesystem permanently
             const permanentUris = [];
             for (const uri of images) {
                 if (!uri.startsWith('file://')) {
@@ -58,20 +103,47 @@ export default function AddDishScreen({ navigation }) {
 
                 const filename = uri.split('/').pop();
                 const newPath = FileSystem.documentDirectory + filename;
-                await FileSystem.copyAsync({ from: uri, to: newPath });
+
+                if (uri !== newPath) {
+                    await FileSystem.copyAsync({ from: uri, to: newPath });
+                }
+
                 permanentUris.push(newPath);
             }
 
             const imagesStr = JSON.stringify(permanentUris);
 
-            db.runSync(
-                'INSERT INTO dishes (name, description, ingredients, images) VALUES (?, ?, ?, ?)',
-                [name, description, ingredients, imagesStr]
-            );
+            let finalCat = selectedCategory;
+            if (selectedCategory === '+ Add New Category') {
+                finalCat = newCategoryName.trim();
+                if (!finalCat) {
+                    Alert.alert('Missing Category', 'Please type a name for the new category.');
+                    setSaving(false);
+                    return;
+                }
+            }
 
-            // Cleanup and exit
-            Alert.alert('Success', 'Menu item added!');
-            navigation.goBack();
+            let finalDescription = description.trim();
+            if (finalCat && finalCat !== 'Uncategorized') {
+                finalDescription = `Category: ${finalCat}\n\n${finalDescription}`;
+            }
+
+            if (dishToEdit) {
+                db.runSync(
+                    'UPDATE dishes SET name = ?, description = ?, ingredients = ?, images = ? WHERE id = ?',
+                    [name, finalDescription, ingredients, imagesStr, dishToEdit.id]
+                );
+                Alert.alert('Success', 'Menu item updated!');
+                // Navigate back to Home directly to reload properly or just pop
+                navigation.navigate('Home');
+            } else {
+                db.runSync(
+                    'INSERT INTO dishes (name, description, ingredients, images) VALUES (?, ?, ?, ?)',
+                    [name, finalDescription, ingredients, imagesStr]
+                );
+                Alert.alert('Success', 'Menu item added!');
+                navigation.goBack();
+            }
 
         } catch (e) {
             console.log('Error saving:', e);
@@ -82,8 +154,14 @@ export default function AddDishScreen({ navigation }) {
     };
 
     return (
-        <ScrollView style={styles.container} contentContainerStyle={styles.contentContainer}>
-            <Text style={styles.headerTitle}>Add New Menu Item</Text>
+        <KeyboardAwareScrollView
+            style={[styles.container, { paddingLeft: insets.left, paddingRight: insets.right }]}
+            contentContainerStyle={[styles.contentContainer, { paddingBottom: insets.bottom + 40 }]}
+            enableOnAndroid={true}
+            extraScrollHeight={Platform.OS === 'ios' ? 40 : 100}
+            keyboardShouldPersistTaps="handled"
+        >
+            <Text style={styles.headerTitle}>{dishToEdit ? 'Edit Menu Item' : 'Add New Menu Item'}</Text>
 
             <View style={styles.formGroup}>
                 <Text style={styles.label}>Dish Name</Text>
@@ -94,6 +172,44 @@ export default function AddDishScreen({ navigation }) {
                     value={name}
                     onChangeText={setName}
                 />
+            </View>
+
+            <View style={styles.formGroup}>
+                <Text style={styles.label}>Category</Text>
+                <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    style={styles.categoriesScroll}
+                    contentContainerStyle={styles.categoriesContent}
+                >
+                    {categories.map((cat, idx) => {
+                        // Display the localized version if available, unless it's the "Add New" button
+                        const displayCat = cat === '+ Add New Category' || cat === 'Uncategorized'
+                            ? cat
+                            : getLocalizedCategory(cat, language);
+
+                        return (
+                            <TouchableOpacity
+                                key={idx}
+                                style={[styles.categoryChip, selectedCategory === cat && styles.activeCategoryChip]}
+                                onPress={() => setSelectedCategory(cat)}
+                            >
+                                <Text style={[styles.categoryChipText, selectedCategory === cat && styles.activeCategoryChipText]}>
+                                    {displayCat}
+                                </Text>
+                            </TouchableOpacity>
+                        );
+                    })}
+                </ScrollView>
+                {selectedCategory === '+ Add New Category' && (
+                    <TextInput
+                        style={[styles.input, { marginTop: 12 }]}
+                        placeholder="Type new category name..."
+                        placeholderTextColor="#666"
+                        value={newCategoryName}
+                        onChangeText={setNewCategoryName}
+                    />
+                )}
             </View>
 
             <View style={styles.formGroup}>
@@ -136,8 +252,8 @@ export default function AddDishScreen({ navigation }) {
                     ))}
 
                     <TouchableOpacity style={styles.addImageButton} onPress={pickImages}>
-                        <Ionicons name="images-outline" size={40} color="#D4AF37" />
-                        <Text style={styles.buttonTextGold}>Add Photos</Text>
+                        <Ionicons name="images-outline" size={40} color="#a855f7" />
+                        <Text style={styles.buttonTextPurple}>Add Photos</Text>
                     </TouchableOpacity>
                 </View>
             </View>
@@ -147,17 +263,20 @@ export default function AddDishScreen({ navigation }) {
                 {saving ? (
                     <ActivityIndicator color="#111" />
                 ) : (
-                    <Text style={styles.saveButtonText}>Save Item to Menu</Text>
+                    <Text style={styles.saveButtonText}>{dishToEdit ? 'Save Changes' : 'Save Item to Menu'}</Text>
                 )}
             </TouchableOpacity>
-        </ScrollView>
+        </KeyboardAwareScrollView>
     );
 }
 
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#0A0A0A',
+        backgroundColor: '#F9FAFB',
+    },
+    scrollContainer: {
+        flex: 1,
     },
     contentContainer: {
         padding: 32,
@@ -168,7 +287,7 @@ const styles = StyleSheet.create({
     headerTitle: {
         fontSize: 28,
         fontWeight: 'bold',
-        color: '#D4AF37',
+        color: '#a855f7',
         marginBottom: 32,
     },
     formGroup: {
@@ -176,21 +295,49 @@ const styles = StyleSheet.create({
     },
     label: {
         fontSize: 18,
-        color: '#ccc',
+        color: '#4B5563',
         marginBottom: 10,
         fontWeight: '600',
     },
     input: {
-        backgroundColor: '#1C1C1E',
-        color: '#fff',
+        backgroundColor: '#FFFFFF',
+        color: '#111111',
         fontSize: 18,
         padding: 18,
         borderRadius: 8,
         borderWidth: 1,
-        borderColor: '#333',
+        borderColor: '#E5E7EB',
     },
     multiline: {
         height: 120,
+    },
+    categoriesScroll: {
+        maxHeight: 50,
+        marginBottom: 8,
+    },
+    categoriesContent: {
+        alignItems: 'center',
+    },
+    categoryChip: {
+        paddingVertical: 10,
+        paddingHorizontal: 16,
+        backgroundColor: '#FFFFFF',
+        borderRadius: 20,
+        borderWidth: 1,
+        borderColor: '#E5E7EB',
+        marginRight: 8,
+    },
+    activeCategoryChip: {
+        backgroundColor: '#a855f7',
+        borderColor: '#a855f7',
+    },
+    categoryChipText: {
+        color: '#6B7280',
+        fontSize: 15,
+        fontWeight: '600',
+    },
+    activeCategoryChipText: {
+        color: '#ffffff',
     },
     imageGrid: {
         flexDirection: 'row',
@@ -206,33 +353,33 @@ const styles = StyleSheet.create({
         width: 120,
         height: 120,
         borderRadius: 8,
-        backgroundColor: '#2A2A2A',
+        backgroundColor: '#F3F4F6',
     },
     deleteBadge: {
         position: 'absolute',
         top: -8,
         right: -8,
-        backgroundColor: '#111',
+        backgroundColor: '#FFFFFF',
         borderRadius: 12,
     },
     addImageButton: {
         width: 120,
         height: 120,
-        backgroundColor: '#1C1C1E',
+        backgroundColor: '#FFFFFF',
         borderRadius: 8,
         borderWidth: 1,
-        borderColor: '#444',
+        borderColor: '#D1D5DB',
         borderStyle: 'dashed',
         justifyContent: 'center',
         alignItems: 'center',
     },
-    buttonTextGold: {
-        color: '#D4AF37',
+    buttonTextPurple: {
+        color: '#a855f7',
         marginTop: 8,
         fontWeight: '600',
     },
     saveButton: {
-        backgroundColor: '#D4AF37',
+        backgroundColor: '#a855f7',
         padding: 20,
         borderRadius: 8,
         alignItems: 'center',
@@ -240,7 +387,7 @@ const styles = StyleSheet.create({
         marginBottom: 60,
     },
     saveButtonText: {
-        color: '#111',
+        color: '#fff',
         fontWeight: 'bold',
         fontSize: 20,
         letterSpacing: 1,

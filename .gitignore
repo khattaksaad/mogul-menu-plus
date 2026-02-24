@@ -39,3 +39,25 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# Temporary Scripts
+test*.js
+parse*.js
+builder.js
+
+# IDE
+.vscode/
+.idea/
+
+# Environment Variables
+.env
+.env.*
+
+# Build Outputs
+coverage/
+*.apk
+*.ipa
+*.aab
+
+# Image duplicates
+* 2.*
