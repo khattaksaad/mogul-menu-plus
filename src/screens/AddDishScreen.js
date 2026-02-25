@@ -71,7 +71,7 @@ export default function AddDishScreen({ navigation, route }) {
         }
 
         let result = await ImagePicker.launchImageLibraryAsync({
-            mediaTypes: ['images'],
+            mediaTypes: ImagePicker.MediaTypeOptions.Images,
             allowsMultipleSelection: true,
             quality: 1, // High quality 
         });

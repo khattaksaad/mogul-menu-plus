@@ -84,6 +84,17 @@ export default function DishDetailScreen({ route, navigation }) {
                             </TouchableOpacity>
                         ))}
                     </ScrollView>
+                ) : isAdmin ? (
+                    <TouchableOpacity
+                        style={styles.noImageContainer}
+                        activeOpacity={0.7}
+                        onPress={() => navigation.navigate('AddDish', { dishToEdit: dish })}
+                    >
+                        <Ionicons name="add-circle-outline" size={80} color="#a855f7" />
+                        <Text style={[styles.noImageText, { color: '#a855f7' }]}>
+                            {language === 'de' ? 'Bild hinzufügen' : 'Add Image'}
+                        </Text>
+                    </TouchableOpacity>
                 ) : (
                     <View style={styles.noImageContainer}>
                         <Ionicons name="image-outline" size={80} color="#444" />
