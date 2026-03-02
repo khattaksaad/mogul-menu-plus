@@ -20,27 +20,34 @@ SplashScreen.preventAutoHideAsync();
 const Stack = createNativeStackNavigator();
 
 async function initDb(db) {
-  // Initialize the database and create tables if they do not exist
-  db.execSync(`
-    CREATE TABLE IF NOT EXISTS dishes (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      name TEXT NOT NULL,
-      description TEXT,
-      ingredients TEXT,
-      images TEXT
-    );
-  `);
-
-  // Seed the predefined menu automatically on first run
-  const result = db.getFirstSync('SELECT COUNT(*) as count FROM dishes');
-  if (result.count === 0) {
-    console.log('Database empty! Running initial seed script for menu items...');
-    for (const dish of initialDishes) {
-      db.runSync(
-        'INSERT INTO dishes (name, description, ingredients, images) VALUES (?, ?, ?, ?)',
-        [dish.name, dish.description || "", dish.ingredients || "", JSON.stringify([])]
+  console.log('--- DB INITIALIZATION START ---');
+  try {
+    db.execSync(`
+      CREATE TABLE IF NOT EXISTS dishes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        description TEXT,
+        ingredients TEXT,
+        images TEXT
       );
+    `);
+    console.log('Database table verified/created.');
+
+    const result = db.getFirstSync('SELECT COUNT(*) as count FROM dishes');
+    console.log(`Current items in DB: ${result.count}`);
+
+    if (result.count === 0) {
+      console.log('Seeding initial menu items...');
+      for (const dish of initialDishes) {
+        db.runSync(
+          'INSERT INTO dishes (name, description, ingredients, images) VALUES (?, ?, ?, ?)',
+          [dish.name, dish.description || "", dish.ingredients || "", JSON.stringify([])]
+        );
+      }
+      console.log('Seeding complete.');
     }
+  } catch (err) {
+    console.error('DATABASE INIT ERROR:', err);
   }
 }
 
@@ -73,17 +80,17 @@ function RootNavigator() {
             <Stack.Screen
               name="DishDetail"
               component={DishDetailScreen}
-              options={{ title: 'Details', presentation: 'modal' }}
+              options={{ title: 'Details' }}
             />
             <Stack.Screen
               name="AddDish"
               component={AddDishScreen}
-              options={{ title: 'Add Menu Item', presentation: 'formSheet' }}
+              options={{ title: 'Add Menu Item' }}
             />
             <Stack.Screen
               name="Settings"
               component={SettingsScreen}
-              options={{ title: 'Settings', presentation: 'formSheet' }}
+              options={{ title: 'Settings' }}
             />
           </>
         )}
@@ -96,8 +103,17 @@ export default function App() {
   const [animationFinished, setAnimationFinished] = useState(false);
 
   useEffect(() => {
-    // Hide the native splash screen immediately, and let the Lottie animation take over
-    SplashScreen.hideAsync().catch(() => { });
+    console.log('App Mounted - Hiding Splash Screen');
+    SplashScreen.hideAsync().catch((e) => {
+      console.log('Splash hide error (ignorable):', e);
+    });
+
+    // Fallback: If Lottie fails to finish or hangs on Android, force it to finish after 2.5 seconds.
+    const timer = setTimeout(() => {
+      setAnimationFinished(true);
+    }, 2500);
+
+    return () => clearTimeout(timer);
   }, []);
 
   if (!animationFinished) {

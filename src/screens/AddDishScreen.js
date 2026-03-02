@@ -15,6 +15,9 @@ export default function AddDishScreen({ navigation, route }) {
     const insets = useSafeAreaInsets();
     const { language } = useContext(LanguageContext);
 
+    // Use the permissions hook. This helps register the native ActivityResultLauncher correctly.
+    const [permissionResponse, requestPermission] = ImagePicker.useMediaLibraryPermissions();
+
     const dishToEdit = route.params?.dishToEdit;
 
     let initialCategory = 'Uncategorized';
@@ -63,21 +66,33 @@ export default function AddDishScreen({ navigation, route }) {
 
     // Request permissions if needed
     const pickImages = async () => {
-        // Request permission first
-        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (status !== 'granted') {
-            Alert.alert('Permission Denied', 'Sorry, we need camera roll permissions to make this work!');
-            return;
-        }
+        try {
+            // Check current permission status
+            let finalStatus = permissionResponse?.status;
 
-        let result = await ImagePicker.launchImageLibraryAsync({
-            mediaTypes: ImagePicker.MediaTypeOptions.Images,
-            allowsMultipleSelection: true,
-            quality: 1, // High quality 
-        });
+            // If not granted, request it
+            if (finalStatus !== 'granted') {
+                const request = await requestPermission();
+                finalStatus = request.status;
+            }
 
-        if (!result.canceled && result.assets) {
-            setImages((prev) => [...prev, ...result.assets.map(a => a.uri)]);
+            if (finalStatus !== 'granted') {
+                Alert.alert('Permission Denied', 'Sorry, we need camera roll permissions to make this work!');
+                return;
+            }
+
+            let result = await ImagePicker.launchImageLibraryAsync({
+                mediaTypes: ['images'],
+                allowsMultipleSelection: true,
+                quality: 1,
+            });
+
+            if (!result.canceled && result.assets) {
+                setImages((prev) => [...prev, ...result.assets.map(a => a.uri)]);
+            }
+        } catch (error) {
+            console.error('Photo picker error:', error);
+            Alert.alert('Picker Error', 'Could not open the gallery. Please try again.');
         }
     };
 
@@ -96,18 +111,26 @@ export default function AddDishScreen({ navigation, route }) {
         try {
             const permanentUris = [];
             for (const uri of images) {
-                if (!uri.startsWith('file://')) {
+                // Keep if already in local document directory
+                if (uri.startsWith(FileSystem.documentDirectory)) {
                     permanentUris.push(uri);
                     continue;
                 }
 
-                const filename = uri.split('/').pop();
-                const newPath = FileSystem.documentDirectory + filename;
-
-                if (uri !== newPath) {
-                    await FileSystem.copyAsync({ from: uri, to: newPath });
+                // Repair old iOS paths if necessary
+                if (uri.includes('/Documents/')) {
+                    const parts = uri.split('/Documents/');
+                    const updatedPath = FileSystem.documentDirectory + parts[1];
+                    permanentUris.push(updatedPath);
+                    continue;
                 }
 
+                // New image: Copy to permanent storage with a unique name to avoid collisions
+                const extension = uri.split('.').pop() || 'jpg';
+                const filename = `img_${Date.now()}_${Math.floor(Math.random() * 10000)}.${extension}`;
+                const newPath = FileSystem.documentDirectory + filename;
+
+                await FileSystem.copyAsync({ from: uri, to: newPath });
                 permanentUris.push(newPath);
             }
 
@@ -213,7 +236,7 @@ export default function AddDishScreen({ navigation, route }) {
             </View>
 
             <View style={styles.formGroup}>
-                <Text style={styles.label}>Ingredients (What's inside)</Text>
+                <Text style={styles.label}>Ingredients (What's inside) & Price</Text>
                 <TextInput
                     style={[styles.input, styles.multiline]}
                     placeholder="e.g. Chicken breasts, Tomatoes, Garam Masala..."
